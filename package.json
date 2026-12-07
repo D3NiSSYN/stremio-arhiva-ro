@@ -1,0 +1,9 @@
+{
+  "name": "stremio-arhiva-ro",
+  "version": "1.0.0",
+  "description": "Arhiva deschisa romaneasca (jurnale de cinema + TVR) pentru Stremio",
+  "main": "server.js",
+  "scripts": { "start": "node server.js" },
+  "engines": { "node": ">=18" },
+  "dependencies": { "stremio-addon-sdk": "^1.6.10" }
+}
