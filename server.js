@@ -1,12 +1,10 @@
 const { addonBuilder, serveHTTP } = require('stremio-addon-sdk');
 
-// Cheie gratuita: https://pro.europeana.eu/page/get-api  ("api2demo" merge doar pentru teste)
 const KEY = process.env.EUROPEANA_KEY || 'api2demo';
 const PORT = process.env.PORT || 7000;
 const MAX_PER_CATALOG = 2000;
 const PAGE = 100;
 
-// Interogari configurabile (le poti ajusta fara sa schimbi codul)
 const SOURCES = [
   {
     kind: 'cinema',
@@ -23,7 +21,7 @@ for (let y = 1930; y <= 2010; y += 10) decades.push(`${y}-${y + 9}`);
 
 const manifest = {
   id: 'ro.arhiva.deschisa',
-  version: '1.0.0',
+  version: '1.0.1',
   name: 'Arhiva Românească',
   description: 'Jurnale de cinema și înregistrări TVR (1937–2014), licență deschisă CC BY-SA 4.0. Surse: Arhiva Națională de Filme și TVR, via Culturalia/Europeana.',
   resources: ['catalog', 'meta', 'stream'],
@@ -53,7 +51,7 @@ const manifest = {
   ],
 };
 
-const items = new Map(); // id -> item
+const items = new Map();
 let byKind = { cinema: [], tvr: [] };
 
 const norm = (s) =>
@@ -80,29 +78,52 @@ function toItem(rec, kind) {
   };
 }
 
+const FILTER_SETS = [
+  ['TYPE:VIDEO', 'REUSABILITY:open'],
+  ['TYPE:VIDEO'],
+  [],
+];
+
+async function fetchPage(source, qfs, cursor) {
+  const params = new URLSearchParams({
+    wskey: KEY,
+    query: source.query,
+    rows: String(PAGE),
+    cursor,
+    profile: 'standard',
+  });
+  qfs.forEach((q) => params.append('qf', q));
+  const res = await fetch('https://api.europeana.eu/record/v2/search.json?' + params);
+  if (!res.ok) {
+    const body = (await res.text()).slice(0, 300);
+    throw new Error(`Europeana ${res.status} (filtre: ${qfs.join(', ') || 'niciunul'}): ${body}`);
+  }
+  return res.json();
+}
+
 async function harvest(source) {
+  let qfs = null;
+  let data = null;
+  for (const set of FILTER_SETS) {
+    try {
+      data = await fetchPage(source, set, '*');
+      qfs = set;
+      break;
+    } catch (e) {
+      console.error(e.message);
+    }
+  }
+  if (!data) throw new Error('Nicio varianta de interogare nu a mers pentru ' + source.kind);
+
   const out = [];
-  let cursor = '*';
-  while (out.length < MAX_PER_CATALOG && cursor) {
-    const params = new URLSearchParams({
-      wskey: KEY,
-      query: source.query,
-      rows: String(PAGE),
-      cursor,
-      profile: 'standard',
-    });
-    params.append('qf', 'TYPE:VIDEO');
-    params.append('qf', 'REUSABILITY:open');
-    params.append('qf', 'COUNTRY:romania');
-    const res = await fetch('https://api.europeana.eu/record/v2/search.json?' + params);
-    if (!res.ok) throw new Error(`Europeana ${res.status}`);
-    const data = await res.json();
+  while (true) {
     for (const rec of data.items || []) {
+      if (qfs.length === 0 && rec.type !== 'VIDEO') continue;
       const it = toItem(rec, source.kind);
       if (it) out.push(it);
     }
-    cursor = data.nextCursor;
-    if (!data.items || data.items.length === 0) break;
+    if (!data.nextCursor || !data.items || data.items.length === 0 || out.length >= MAX_PER_CATALOG) break;
+    data = await fetchPage(source, qfs, data.nextCursor);
   }
   return out;
 }
